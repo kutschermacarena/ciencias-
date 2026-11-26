@@ -1,0 +1,1552 @@
+<!DOCTYPE html>
+<html lang="es" class="dark">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>GüiñaWatch IA | Monitor de Cámara Trampa (Leopardus guigna)</title>
+  
+  <!-- Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  
+  <!-- Google Fonts: Inter y JetBrains Mono para telemetría -->
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;600;700&display=swap" rel="stylesheet">
+  
+  <!-- Lucide Icons -->
+  <script src="https://unpkg.com/lucide@latest"></script>
+
+  <!-- TensorFlow.js + Modelos COCO-SSD (Detección) y MobileNet (Embeddings visuales) -->
+  <script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@4.17.0/dist/tf.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@tensorflow-models/coco-ssd@2.2.3/dist/coco-ssd.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@tensorflow-models/mobilenet@2.1.1/dist/mobilenet.min.js"></script>
+
+  <!-- Google Identity Services (OAuth2 en el navegador) -->
+  <script src="https://accounts.google.com/gsi/client" async defer></script>
+
+  <script>
+    tailwind.config = {
+      darkMode: 'class',
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['Inter', 'sans-serif'],
+            mono: ['JetBrains Mono', 'monospace'],
+          },
+          colors: {
+            forest: {
+              950: '#070d0a',
+              900: '#0d1712',
+              800: '#14241c',
+              700: '#1e3529',
+              600: '#2b4c3b',
+            },
+            moss: {
+              400: '#6ee7b7',
+              500: '#10b981',
+              600: '#059669',
+            },
+            trap: {
+              amber: '#f59e0b',
+              alert: '#ef4444',
+              ir: '#84cc16'
+            }
+          }
+        }
+      }
+    }
+  </script>
+
+  <style>
+    /* Estilos personalizados para estética de Cámara Trampa y scrollbars */
+    body {
+      background-color: #070d0a;
+      color: #e2e8f0;
+    }
+    .cam-hud-grid {
+      background-image: 
+        linear-gradient(to right, rgba(16, 185, 129, 0.05) 1px, transparent 1px),
+        linear-gradient(to bottom, rgba(16, 185, 129, 0.05) 1px, transparent 1px);
+      background-size: 24px 24px;
+    }
+    .ir-filter {
+      filter: grayscale(100%) contrast(125%) brightness(95%) sepia(15%) hue-rotate(50deg);
+    }
+    ::-webkit-scrollbar {
+      width: 6px;
+      height: 6px;
+    }
+    ::-webkit-scrollbar-track {
+      background: #0d1712;
+    }
+    ::-webkit-scrollbar-thumb {
+      background: #1e3529;
+      border-radius: 9999px;
+    }
+    ::-webkit-scrollbar-thumb:hover {
+      background: #2b4c3b;
+    }
+    @keyframes pulse-border {
+      0%, 100% { border-color: rgba(245, 158, 11, 0.8); }
+      50% { border-color: rgba(245, 158, 11, 0.2); }
+    }
+    .recording-pulse {
+      animation: pulse-border 2s infinite;
+    }
+  </style>
+</head>
+<body class="min-h-screen flex flex-col font-sans antialiased selection:bg-moss-500 selection:text-forest-950">
+
+  <!-- Barra de Navegación Superior / Estación de Telemetría -->
+  <header class="bg-forest-900 border-b border-forest-700/80 sticky top-0 z-30 shadow-lg">
+    <div class="max-w-7xl mx-auto px-4 sm:px-6 py-3 flex flex-wrap items-center justify-between gap-3">
+      <!-- Identidad -->
+      <div class="flex items-center gap-3">
+        <div class="w-10 h-10 rounded-xl bg-gradient-to-br from-moss-500 to-forest-700 flex items-center justify-center shadow-inner border border-moss-400/30">
+          <i data-lucide="cat" class="w-6 h-6 text-forest-950"></i>
+        </div>
+        <div>
+          <div class="flex items-center gap-2">
+            <h1 class="font-bold text-lg tracking-tight text-white">GüiñaWatch <span class="text-moss-400 font-mono text-sm">IA</span></h1>
+            <span class="hidden sm:inline-block text-[10px] font-mono uppercase tracking-wider px-2 py-0.5 rounded-full bg-forest-800 text-moss-400 border border-moss-500/30">
+              Leopardus guigna
+            </span>
+          </div>
+          <p class="text-xs text-slate-400">Estación de Identificación para Cámaras Trampa • Bosque Templado</p>
+        </div>
+      </div>
+
+      <!-- Indicadores de Estado de Modelos & Drive -->
+      <div class="flex flex-wrap items-center gap-2 sm:gap-3">
+        <!-- Estado IA -->
+        <div id="ai-status-badge" class="flex items-center gap-2 px-3 py-1.5 rounded-lg bg-forest-950 border border-forest-700 text-xs font-mono">
+          <span id="ai-status-dot" class="w-2.5 h-2.5 rounded-full bg-amber-400 animate-pulse"></span>
+          <span id="ai-status-text" class="text-amber-300">Cargando TensorFlow.js...</span>
+        </div>
+
+        <!-- Estado Base de Datos de Referencia -->
+        <div id="db-status-badge" class="flex items-center gap-2 px-3 py-1.5 rounded-lg bg-forest-950 border border-forest-700 text-xs font-mono">
+          <i data-lucide="database" class="w-3.5 h-3.5 text-slate-400"></i>
+          <span id="db-count-text" class="text-slate-300">0 refs güiña</span>
+        </div>
+
+        <!-- Botón Guía GitHub / Google Drive -->
+        <button onclick="toggleGuideModal(true)" class="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-forest-800 hover:bg-forest-700 text-moss-400 border border-moss-500/30 text-xs font-medium transition cursor-pointer">
+          <i data-lucide="book-open" class="w-4 h-4"></i>
+          <span>Guía GitHub & Drive</span>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <!-- Notificación Toast Flotante (Reemplazo seguro de alert) -->
+  <div id="toast-container" class="fixed bottom-4 right-4 z-50 flex flex-col gap-2 max-w-sm w-full pointer-events-none px-4 sm:px-0"></div>
+
+  <!-- Contenido Principal -->
+  <main class="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 py-6 grid grid-cols-1 lg:grid-cols-12 gap-6">
+    
+    <!-- COLUMNA IZQUIERDA (4 cols): Base de Datos de Referencia (Google Drive + Local) y Calibración -->
+    <section class="lg:col-span-4 flex flex-col gap-5">
+      
+      <!-- Tarjeta 1: Base de Datos de Referencia de Güiña -->
+      <div class="bg-forest-900 border border-forest-700 rounded-2xl p-5 shadow-xl">
+        <div class="flex items-center justify-between mb-3">
+          <h2 class="font-semibold text-white flex items-center gap-2 text-base">
+            <i data-lucide="folder-heart" class="w-5 h-5 text-moss-400"></i>
+            Base de Datos: Güiña
+          </h2>
+          <span class="text-[11px] font-mono text-slate-400 bg-forest-950 px-2 py-0.5 rounded border border-forest-700">Solo L. guigna</span>
+        </div>
+        <p class="text-xs text-slate-400 mb-4 leading-relaxed">
+          Conecta una carpeta de <strong>Google Drive</strong> con fotos de <em>Leopardus guigna</em> (o carga una carpeta local) para extraer sus huellas visuales. No necesitas fotos de otras especies.
+        </p>
+
+        <!-- Selector de Fuente de Referencias -->
+        <div class="grid grid-cols-2 gap-1.5 p-1 bg-forest-950 rounded-xl border border-forest-800 mb-4">
+          <button id="tab-drive-btn" onclick="switchRefSource('drive')" class="py-1.5 px-2 rounded-lg text-xs font-medium bg-forest-800 text-moss-400 shadow transition cursor-pointer flex items-center justify-center gap-1.5">
+            <i data-lucide="cloud" class="w-3.5 h-3.5"></i> Google Drive
+          </button>
+          <button id="tab-local-btn" onclick="switchRefSource('local')" class="py-1.5 px-2 rounded-lg text-xs font-medium text-slate-400 hover:text-white transition cursor-pointer flex items-center justify-center gap-1.5">
+            <i data-lucide="hard-drive" class="w-3.5 h-3.5"></i> Local / Demo
+          </button>
+        </div>
+
+        <!-- PANEL GOOGLE DRIVE API v3 -->
+        <div id="panel-drive" class="space-y-3">
+          <div>
+            <label class="block text-[11px] font-mono text-slate-300 mb-1">Google OAuth Client ID</label>
+            <input type="text" id="gdrive-client-id" placeholder="123456789-abc...apps.googleusercontent.com" 
+              class="w-full bg-forest-950 border border-forest-700 rounded-lg px-3 py-2 text-xs text-white placeholder-slate-600 focus:outline-none focus:border-moss-500 font-mono">
+          </div>
+          <div>
+            <label class="block text-[11px] font-mono text-slate-300 mb-1">URL o ID de Carpeta en Google Drive</label>
+            <input type="text" id="gdrive-folder-id" placeholder="https://drive.google.com/drive/folders/1A2B3C..." 
+              class="w-full bg-forest-950 border border-forest-700 rounded-lg px-3 py-2 text-xs text-white placeholder-slate-600 focus:outline-none focus:border-moss-500 font-mono">
+          </div>
+          <div class="flex gap-2 pt-1">
+            <button id="btn-connect-drive" onclick="connectAndSyncGoogleDrive()" class="flex-1 bg-moss-600 hover:bg-moss-500 text-forest-950 font-semibold py-2 px-3 rounded-xl text-xs transition flex items-center justify-center gap-2 shadow-md cursor-pointer">
+              <i data-lucide="refresh-cw" class="w-4 h-4"></i>
+              <span>Conectar y Sincronizar Drive</span>
+            </button>
+            <button onclick="saveDriveConfig()" title="Guardar credenciales en este navegador" class="bg-forest-800 hover:bg-forest-700 text-slate-300 p-2 rounded-xl border border-forest-700 transition cursor-pointer">
+              <i data-lucide="save" class="w-4 h-4"></i>
+            </button>
+          </div>
+          <p class="text-[11px] text-slate-500 flex items-center gap-1">
+            <i data-lucide="shield-check" class="w-3.5 h-3.5 text-moss-500 shrink-0"></i>
+            Credenciales guardadas solo en tu navegador (localStorage).
+          </p>
+        </div>
+
+        <!-- PANEL CARPETA LOCAL / DEMO -->
+        <div id="panel-local" class="hidden space-y-3">
+          <div class="border-2 border-dashed border-forest-700 hover:border-moss-500/60 rounded-xl p-4 text-center bg-forest-950/60 transition">
+            <i data-lucide="images" class="w-7 h-7 text-moss-400 mx-auto mb-1.5"></i>
+            <p class="text-xs text-slate-300 font-medium mb-1">Selecciona fotos de referencia de Güiña</p>
+            <p class="text-[11px] text-slate-500 mb-3">Puedes elegir múltiples imágenes JPG/PNG o una carpeta completa.</p>
+            <div class="flex flex-wrap justify-center gap-2">
+              <label class="bg-moss-600 hover:bg-moss-500 text-forest-950 font-semibold px-3 py-1.5 rounded-lg text-xs cursor-pointer transition inline-flex items-center gap-1.5">
+                <i data-lucide="file-plus" class="w-3.5 h-3.5"></i> Elegir Fotos
+                <input type="file" id="local-ref-files" accept="image/*" multiple class="hidden" onchange="handleLocalRefFiles(this.files)">
+              </label>
+              <label class="bg-forest-800 hover:bg-forest-700 text-slate-200 font-medium px-3 py-1.5 rounded-lg text-xs cursor-pointer border border-forest-600 transition inline-flex items-center gap-1.5">
+                <i data-lucide="folder-open" class="w-3.5 h-3.5"></i> Carpeta
+                <input type="file" id="local-ref-folder" webkitdirectory directory multiple class="hidden" onchange="handleLocalRefFiles(this.files)">
+              </label>
+            </div>
+          </div>
+          <button onclick="loadSyntheticDemoDatabase()" class="w-full py-2 px-3 rounded-xl bg-forest-800/80 hover:bg-forest-700 text-amber-300 border border-amber-500/30 text-xs font-medium transition flex items-center justify-center gap-2 cursor-pointer">
+            <i data-lucide="sparkles" class="w-4 h-4"></i>
+            Cargar Set Demo Simulado (Prueba Rápida)
+          </button>
+        </div>
+
+        <!-- Barra de progreso de indexación -->
+        <div id="indexing-progress-box" class="hidden mt-4 bg-forest-950 border border-forest-700 rounded-xl p-3">
+          <div class="flex justify-between text-xs font-mono mb-1.5">
+            <span id="indexing-label" class="text-moss-400">Extrayendo embeddings...</span>
+            <span id="indexing-counter" class="text-slate-300">0/0</span>
+          </div>
+          <div class="w-full bg-forest-800 rounded-full h-1.5 overflow-hidden">
+            <div id="indexing-bar" class="bg-moss-500 h-1.5 rounded-full transition-all duration-300" style="width: 0%"></div>
+          </div>
+        </div>
+
+        <!-- Galería de Miniaturas Indexadas -->
+        <div class="mt-4 pt-3 border-t border-forest-800">
+          <div class="flex items-center justify-between mb-2">
+            <span class="text-xs font-medium text-slate-300">Referencias Activas en Memoria</span>
+            <button id="btn-clear-refs" onclick="clearReferenceDatabase()" class="hidden text-[11px] text-red-400 hover:text-red-300 cursor-pointer">Limpiar</button>
+          </div>
+          <div id="ref-thumbnails-grid" class="grid grid-cols-4 gap-2 max-h-36 overflow-y-auto pr-1">
+            <div class="col-span-4 py-4 text-center text-xs text-slate-500 bg-forest-950/50 rounded-xl border border-forest-800/80">
+              Aún no hay imágenes de güiña cargadas.
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Tarjeta 2: Calibración del Clasificador -->
+      <div class="bg-forest-900 border border-forest-700 rounded-2xl p-5 shadow-xl">
+        <h2 class="font-semibold text-white flex items-center gap-2 text-base mb-3">
+          <i data-lucide="sliders" class="w-5 h-5 text-trap-amber"></i>
+          Calibración Cámara Trampa
+        </h2>
+
+        <!-- Umbral de Similitud Coseno -->
+        <div class="mb-4">
+          <div class="flex justify-between items-center mb-1">
+            <label for="similarity-threshold" class="text-xs font-medium text-slate-300">Umbral Similitud Güiña</label>
+            <span id="threshold-display" class="font-mono text-xs font-bold px-2 py-0.5 rounded bg-moss-500/20 text-moss-400 border border-moss-500/30">72%</span>
+          </div>
+          <input type="range" id="similarity-threshold" min="45" max="95" value="72" 
+            oninput="updateThresholdUI(this.value)"
+            class="w-full accent-moss-500 bg-forest-950 h-2 rounded-lg cursor-pointer">
+          <div class="flex justify-between text-[10px] text-slate-500 font-mono mt-1">
+            <span>45% (Flexible)</span>
+            <span>72% (Óptimo)</span>
+            <span>95% (Estricto)</span>
+          </div>
+        </div>
+
+        <!-- Confianza mínima detector mamíferos -->
+        <div class="mb-4">
+          <div class="flex justify-between items-center mb-1">
+            <label for="detector-confidence" class="text-xs font-medium text-slate-300">Sensibilidad Presencia Fauna</label>
+            <span id="detector-conf-display" class="font-mono text-xs text-slate-300">45%</span>
+          </div>
+          <input type="range" id="detector-confidence" min="20" max="85" value="45" 
+            oninput="document.getElementById('detector-conf-display').textContent = this.value + '%'"
+            class="w-full accent-amber-500 bg-forest-950 h-2 rounded-lg cursor-pointer">
+        </div>
+
+        <!-- Opciones adicionales de Cámara Trampa -->
+        <div class="space-y-2.5 pt-2 border-t border-forest-800 text-xs">
+          <label class="flex items-center justify-between cursor-pointer">
+            <span class="text-slate-300 flex items-center gap-2">
+              <i data-lucide="moon" class="w-3.5 h-3.5 text-lime-400"></i> Simular Visión Nocturna (IR)
+            </span>
+            <input type="checkbox" id="toggle-ir-mode" onchange="toggleNightVision(this.checked)" class="rounded bg-forest-950 border-forest-600 text-moss-500 focus:ring-0">
+          </label>
+          <label class="flex items-center justify-between cursor-pointer">
+            <span class="text-slate-300 flex items-center gap-2">
+              <i data-lucide="camera" class="w-3.5 h-3.5 text-amber-400"></i> Auto-guardar en Bitácora al detectar
+            </span>
+            <input type="checkbox" id="toggle-autolog" checked class="rounded bg-forest-950 border-forest-600 text-moss-500 focus:ring-0">
+          </label>
+        </div>
+      </div>
+
+    </section>
+
+    <!-- COLUMNA DERECHA (8 cols): Visor de Cámara Trampa + Resultado en Vivo + Bitácora -->
+    <section class="lg:col-span-8 flex flex-col gap-5">
+      
+      <!-- Visor Principal de Cámara Trampa -->
+      <div class="bg-forest-900 border border-forest-700 rounded-2xl p-4 sm:p-5 shadow-xl">
+        
+        <!-- Selector de Modo de Captura -->
+        <div class="flex flex-wrap items-center justify-between gap-3 mb-4">
+          <div class="flex items-center gap-1.5 bg-forest-950 p-1 rounded-xl border border-forest-800">
+            <button id="mode-file-btn" onclick="switchCaptureMode('file')" class="px-3 py-1.5 rounded-lg text-xs font-medium bg-forest-800 text-white shadow transition cursor-pointer flex items-center gap-1.5">
+              <i data-lucide="upload-cloud" class="w-4 h-4 text-moss-400"></i> Subir Foto / Video
+            </button>
+            <button id="mode-webcam-btn" onclick="switchCaptureMode('webcam')" class="px-3 py-1.5 rounded-lg text-xs font-medium text-slate-400 hover:text-white transition cursor-pointer flex items-center gap-1.5">
+              <i data-lucide="video" class="w-4 h-4 text-trap-amber"></i> Cámara en Vivo (Trampa)
+            </button>
+          </div>
+
+          <!-- Controles contextuales -->
+          <div id="webcam-controls" class="hidden flex items-center gap-2">
+            <select id="scan-interval" class="bg-forest-950 border border-forest-700 text-xs text-slate-300 rounded-lg px-2.5 py-1.5 font-mono">
+              <option value="1500">Disparo: cada 1.5s</option>
+              <option value="3000" selected>Disparo: cada 3.0s</option>
+              <option value="5000">Disparo: cada 5.0s</option>
+            </select>
+            <button id="btn-toggle-webcam" onclick="toggleWebcam()" class="bg-moss-600 hover:bg-moss-500 text-forest-950 font-semibold px-3 py-1.5 rounded-lg text-xs transition flex items-center gap-1.5 cursor-pointer">
+              <i data-lucide="play" class="w-3.5 h-3.5"></i> Activar Cámara
+            </button>
+          </div>
+
+          <div id="file-controls" class="flex items-center gap-2">
+            <label class="bg-moss-600 hover:bg-moss-500 text-forest-950 font-semibold px-3.5 py-1.5 rounded-lg text-xs transition flex items-center gap-1.5 cursor-pointer shadow">
+              <i data-lucide="image-plus" class="w-4 h-4"></i> Cargar Captura Trampa
+              <input type="file" id="trap-media-input" accept="image/*,video/*" class="hidden" onchange="handleTrapMediaUpload(this.files[0])">
+            </label>
+            <button id="btn-reanalyze" onclick="analyzeCurrentMedia()" class="hidden bg-forest-800 hover:bg-forest-700 text-slate-200 px-3 py-1.5 rounded-lg text-xs border border-forest-600 transition flex items-center gap-1.5 cursor-pointer">
+              <i data-lucide="scan" class="w-3.5 h-3.5 text-moss-400"></i> Re-analizar
+            </button>
+          </div>
+        </div>
+
+        <!-- Viewport / Pantalla de Cámara Trampa con Overlay HUD -->
+        <div id="trap-viewport" class="relative w-full aspect-video bg-forest-950 rounded-xl border-2 border-forest-800 overflow-hidden flex items-center justify-center cam-hud-grid group"
+             ondragover="event.preventDefault(); this.classList.add('border-moss-500')"
+             ondragleave="this.classList.remove('border-moss-500')"
+             ondrop="handleDropMedia(event)">
+          
+          <!-- HUD Superior estilo Bushnell / Reconyx -->
+          <div class="absolute top-3 left-3 right-3 z-20 flex justify-between items-center pointer-events-none font-mono text-[11px] sm:text-xs">
+            <div class="flex items-center gap-2 bg-black/65 backdrop-blur-sm px-2.5 py-1 rounded-md border border-white/10 text-slate-200">
+              <span id="rec-indicator" class="w-2 h-2 rounded-full bg-slate-500"></span>
+              <span>CAM-04 • VALDIVIA SUR</span>
+            </div>
+            <div class="bg-black/65 backdrop-blur-sm px-2.5 py-1 rounded-md border border-white/10 text-amber-300" id="hud-timestamp">
+              --/--/---- --:--:--
+            </div>
+          </div>
+
+          <!-- Placeholder inicial arrastrar y soltar -->
+          <div id="viewport-placeholder" class="text-center p-6 max-w-md z-10">
+            <div class="w-14 h-14 rounded-2xl bg-forest-900 border border-forest-700 flex items-center justify-center mx-auto mb-3 text-moss-400">
+              <i data-lucide="aperture" class="w-7 h-7"></i>
+            </div>
+            <h3 class="text-sm font-semibold text-white mb-1">Visor de Cámara Trampa Listo</h3>
+            <p class="text-xs text-slate-400 mb-4">
+              Arrastra una fotografía o video nocturno/diurno de cámara trampa aquí, o activa tu cámara web para monitoreo automático en tiempo real.
+            </p>
+            <div class="flex flex-wrap justify-center gap-2">
+              <button onclick="document.getElementById('trap-media-input').click()" class="px-3 py-1.5 rounded-lg bg-forest-800 hover:bg-forest-700 text-xs text-moss-400 border border-moss-500/30 transition cursor-pointer">
+                Seleccionar Archivo
+              </button>
+              <button onclick="loadSampleTrapTest('guina')" class="px-3 py-1.5 rounded-lg bg-forest-800 hover:bg-forest-700 text-xs text-slate-300 border border-forest-600 transition cursor-pointer">
+                Probar Foto Muestra
+              </button>
+            </div>
+          </div>
+
+          <!-- Elementos de Media (Imagen, Video o Webcam) -->
+          <img id="trap-image" class="hidden max-h-full max-w-full object-contain z-10" crossorigin="anonymous" alt="Captura Cámara Trampa">
+          <video id="trap-video" class="hidden max-h-full max-w-full object-contain z-10" playsinline muted controls></video>
+          <video id="trap-webcam" class="hidden w-full h-full object-cover z-10" autoplay playsinline muted></video>
+
+          <!-- Canvas superpuesto para Bounding Boxes y Etiquetas IA -->
+          <canvas id="overlay-canvas" class="absolute inset-0 w-full h-full pointer-events-none z-20"></canvas>
+
+          <!-- HUD Inferior (Telemetría térmica / batería simulada) -->
+          <div class="absolute bottom-2.5 left-3 right-3 z-20 flex justify-between items-center pointer-events-none font-mono text-[10px] text-slate-300/80">
+            <span class="bg-black/60 px-2 py-0.5 rounded">TEMP: 11°C • BAT: 94%</span>
+            <span id="hud-engine-fps" class="bg-black/60 px-2 py-0.5 rounded">COCO-SSD + MOBILENET V2</span>
+          </div>
+        </div>
+
+        <!-- TARJETA DE VEREDICTO EN TIEMPO REAL -->
+        <div id="verdict-card" class="mt-4 rounded-xl border border-forest-700 bg-forest-950 p-4 transition-all duration-300">
+          <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            
+            <!-- Estado / Especie Identificada -->
+            <div class="flex items-start sm:items-center gap-3.5">
+              <div id="verdict-icon-box" class="w-12 h-12 rounded-xl bg-forest-900 border border-forest-700 flex items-center justify-center shrink-0 text-slate-400">
+                <i data-lucide="radar" class="w-6 h-6"></i>
+              </div>
+              <div>
+                <div class="flex items-center gap-2 flex-wrap">
+                  <span id="verdict-badge" class="text-[11px] font-mono uppercase tracking-wider px-2 py-0.5 rounded bg-forest-800 text-slate-300">
+                    En espera de captura
+                  </span>
+                  <span id="verdict-coco-label" class="text-xs font-mono text-slate-500"></span>
+                </div>
+                <h3 id="verdict-title" class="text-base sm:text-lg font-bold text-white mt-0.5">
+                  Sin análisis activo
+                </h3>
+                <p id="verdict-subtitle" class="text-xs text-slate-400 mt-0.5">
+                  Carga fotos de referencia de güiña y sube una captura de cámara trampa para comenzar.
+                </p>
+              </div>
+            </div>
+
+            <!-- Comparativa Visual con la Referencia Más Cercana de Drive -->
+            <div id="closest-match-box" class="hidden flex items-center gap-3 bg-forest-900/90 border border-forest-700 rounded-xl p-2.5 shrink-0">
+              <img id="closest-match-img" src="" alt="Referencia más cercana" class="w-12 h-12 rounded-lg object-cover border border-moss-500/40">
+              <div class="text-xs">
+                <p class="text-[10px] font-mono text-slate-400 uppercase">Ref. más cercana</p>
+                <p id="closest-match-name" class="font-medium text-slate-200 truncate max-w-[120px]">ref_01.jpg</p>
+                <p id="closest-match-score" class="font-mono font-bold text-moss-400 text-sm">0%</p>
+              </div>
+            </div>
+
+          </div>
+        </div>
+      </div>
+
+      <!-- Bitácora de Avistamientos (Registro Histórico + Exportar CSV) -->
+      <div class="bg-forest-900 border border-forest-700 rounded-2xl p-5 shadow-xl">
+        <div class="flex flex-wrap items-center justify-between gap-3 mb-4">
+          <div>
+            <h2 class="font-semibold text-white flex items-center gap-2 text-base">
+              <i data-lucide="clipboard-list" class="w-5 h-5 text-moss-400"></i>
+              Bitácora de Cámara Trampa
+            </h2>
+            <p class="text-xs text-slate-400">Registro automático de mamíferos detectados en la estación.</p>
+          </div>
+          <div class="flex items-center gap-2">
+            <button onclick="clearDetectionLogs()" class="px-3 py-1.5 rounded-lg bg-forest-950 hover:bg-forest-800 text-slate-400 hover:text-white border border-forest-700 text-xs transition cursor-pointer">
+              Limpiar
+            </button>
+            <button onclick="exportLogsToCSV()" class="px-3.5 py-1.5 rounded-lg bg-moss-600 hover:bg-moss-500 text-forest-950 font-semibold text-xs transition flex items-center gap-1.5 shadow cursor-pointer">
+              <i data-lucide="download" class="w-3.5 h-3.5"></i> Exportar CSV
+            </button>
+          </div>
+        </div>
+
+        <!-- Tabla Responsiva de Registros -->
+        <div class="overflow-x-auto rounded-xl border border-forest-800">
+          <table class="w-full text-left border-collapse text-xs">
+            <thead>
+              <tr class="bg-forest-950 text-slate-400 font-mono uppercase text-[11px] border-b border-forest-800">
+                <th class="py-2.5 px-3">Captura</th>
+                <th class="py-2.5 px-3">Fecha / Hora</th>
+                <th class="py-2.5 px-3">Clasificación</th>
+                <th class="py-2.5 px-3">Similitud Güiña</th>
+                <th class="py-2.5 px-3">Ref. Drive</th>
+              </tr>
+            </thead>
+            <tbody id="logs-table-body" class="divide-y divide-forest-800/70 bg-forest-900/40">
+              <tr id="empty-logs-row">
+                <td colspan="5" class="py-8 text-center text-slate-500">
+                  No hay eventos registrados todavía. Los avistamientos aparecerán aquí.
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+    </section>
+  </main>
+
+  <!-- MODAL DE GUÍA PASO A PASO (GitHub Pages + Google Drive API) -->
+  <div id="guide-modal" class="hidden fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto">
+    <div class="bg-forest-900 border border-forest-700 rounded-2xl max-w-2xl w-full p-6 shadow-2xl my-8 relative">
+      <button onclick="toggleGuideModal(false)" class="absolute top-4 right-4 p-2 rounded-lg bg-forest-800 hover:bg-forest-700 text-slate-300 cursor-pointer">
+        <i data-lucide="x" class="w-5 h-5"></i>
+      </button>
+
+      <div class="flex items-center gap-3 mb-4">
+        <div class="w-10 h-10 rounded-xl bg-moss-500/20 border border-moss-500/40 flex items-center justify-center text-moss-400">
+          <i data-lucide="rocket" class="w-5 h-5"></i>
+        </div>
+        <div>
+          <h2 class="text-lg font-bold text-white">Despliegue en GitHub Pages & Google Drive</h2>
+          <p class="text-xs text-slate-400">Configuración completa en menos de 3 minutos</p>
+        </div>
+      </div>
+
+      <div class="space-y-4 text-xs text-slate-300 leading-relaxed max-h-[65vh] overflow-y-auto pr-2">
+        
+        <div class="bg-forest-950 p-4 rounded-xl border border-forest-800">
+          <h3 class="font-bold text-moss-400 text-sm mb-1.5">Paso 1: Subir este archivo a GitHub Pages</h3>
+          <ol class="list-decimal list-inside space-y-1 text-slate-300">
+            <li>Crea un nuevo repositorio público en GitHub (ej. <code class="text-amber-300">monitoreo-guina</code>).</li>
+            <li>Sube este archivo HTML con el nombre exacto <code class="text-amber-300">index.html</code>.</li>
+            <li>Ve a <strong>Settings &rarr; Pages</strong>, en <em>Branch</em> selecciona <code class="text-amber-300">main</code> y guarda.</li>
+            <li>En 1 minuto tendrás tu URL pública: <code class="text-moss-400">https://tu-usuario.github.io/monitoreo-guina/</code>.</li>
+          </ol>
+        </div>
+
+        <div class="bg-forest-950 p-4 rounded-xl border border-forest-800">
+          <h3 class="font-bold text-moss-400 text-sm mb-1.5">Paso 2: Obtener el Client ID de Google Drive (Gratis)</h3>
+          <ol class="list-decimal list-inside space-y-1 text-slate-300">
+            <li>Entra a <a href="https://console.cloud.google.com/" target="_blank" class="text-moss-400 underline">Google Cloud Console</a> y crea un proyecto nuevo.</li>
+            <li>En <strong>APIs y servicios &rarr; Biblioteca</strong>, busca y habilita <strong>Google Drive API</strong>.</li>
+            <li>Configura la <strong>Pantalla de consentimiento OAuth</strong> (tipo <em>Externo</em>, agrega tu correo como usuario de prueba).</li>
+            <li>Ve a <strong>Credenciales &rarr; Crear credenciales &rarr; ID de cliente OAuth</strong> (Aplicación web).</li>
+            <li>En <strong>Orígenes autorizados de JavaScript</strong>, agrega tu URL de GitHub Pages (<code class="text-amber-300">https://tu-usuario.github.io</code>) y si pruebas local, <code class="text-amber-300">http://localhost</code>.</li>
+            <li>Copia el <strong>Client ID</strong> y pégalo en el panel izquierdo de esta app.</li>
+          </ol>
+        </div>
+
+        <div class="bg-forest-950 p-4 rounded-xl border border-forest-800">
+          <h3 class="font-bold text-moss-400 text-sm mb-1.5">Paso 3: Preparar tu Carpeta de Güiñas en Drive</h3>
+          <ul class="list-disc list-inside space-y-1 text-slate-300">
+            <li>Crea una carpeta en tu Google Drive y sube entre <strong>10 y 40 fotos claras de güiña</strong> (<em>Leopardus guigna</em>), idealmente de distintos ángulos (diurnas y nocturnas IR).</li>
+            <li>Abre la carpeta en Drive y copia su URL completa (o el código al final de <code class="text-amber-300">/folders/ID_AQUI</code>).</li>
+            <li>Pégalo en la app, presiona <strong>Conectar y Sincronizar Drive</strong> ¡y listo!</li>
+          </ul>
+        </div>
+
+        <div class="bg-amber-500/10 border border-amber-500/30 p-3 rounded-xl text-amber-200">
+          <strong>¿Cómo funciona el algoritmo sin fotos de otros animales?</strong><br>
+          Primero, <strong>COCO-SSD</strong> detecta si hay un mamífero en la imagen y recorta exactamente su silueta (ignorando ramas, hojas y fondo). Luego, <strong>MobileNet</strong> convierte ese recorte en un vector matemático de 1,024 dimensiones y calcula la <em>similitud del coseno</em> contra tus fotos de güiña. Si supera tu umbral calibrado, confirma <em>Leopardus guigna</em>; si es un zorro, pudú, liebre o gato doméstico distinto, lo clasifica como <strong>Otro Mamífero</strong>.
+        </div>
+      </div>
+
+      <div class="mt-5 flex justify-end">
+        <button onclick="toggleGuideModal(false)" class="px-4 py-2 rounded-xl bg-moss-600 hover:bg-moss-500 text-forest-950 font-semibold text-xs cursor-pointer">
+          Entendido
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- LÓGICA DE APLICACIÓN: TENSORFLOW.JS + GOOGLE DRIVE API v3 + CÁMARA TRAMPA -->
+  <script>
+    // =========================================================================
+    // 1. ESTADO GLOBAL DE LA ESTACIÓN DE MONITOREO
+    // =========================================================================
+    const state = {
+      cocoModel: null,
+      mobilenetModel: null,
+      modelsLoaded: false,
+      
+      // Base de datos en memoria: [{ id, name, dataUrl, embedding: tf.Tensor1D }]
+      referenceDB: [],
+      
+      // Google Drive OAuth2
+      accessToken: null,
+      tokenClient: null,
+      
+      // Modos y cámara
+      captureMode: 'file', // 'file' | 'webcam'
+      webcamStream: null,
+      webcamIntervalId: null,
+      isAnalyzing: false,
+      
+      // Bitácora de avistamientos
+      logs: []
+    };
+
+    // Clases de COCO-SSD consideradas mamíferos / fauna objetivo en bosque templado
+    const MAMMAL_CLASSES = new Set([
+      'cat', 'dog', 'bear', 'sheep', 'cow', 'horse', 'elephant', 'zebra', 'giraffe'
+    ]);
+
+    // =========================================================================
+    // 2. INICIALIZACIÓN Y CARGA DE MODELOS DE VISIÓN POR COMPUTADOR
+    // =========================================================================
+    window.addEventListener('DOMContentLoaded', async () => {
+      lucide.createIcons();
+      loadSavedDriveConfig();
+      startHudClock();
+      await initVisionModels();
+    });
+
+    function startHudClock() {
+      const el = document.getElementById('hud-timestamp');
+      setInterval(() => {
+        const now = new Date();
+        el.textContent = now.toLocaleDateString('es-CL') + ' ' + now.toLocaleTimeString('es-CL');
+      }, 1000);
+    }
+
+    async function initVisionModels() {
+      const statusDot = document.getElementById('ai-status-dot');
+      const statusText = document.getElementById('ai-status-text');
+      
+      try {
+        statusText.textContent = 'Cargando COCO-SSD + MobileNet...';
+        
+        // Cargar ambos modelos en paralelo desde CDN
+        const [coco, mobile] = await Promise.all([
+          cocoSsd.load({ base: 'lite_mobilenet_v2' }),
+          mobilenet.load({ version: 2, alpha: 1.0 })
+        ]);
+        
+        state.cocoModel = coco;
+        state.mobilenetModel = mobile;
+        state.modelsLoaded = true;
+        
+        statusDot.classList.remove('bg-amber-400', 'animate-pulse');
+        statusDot.classList.add('bg-moss-400');
+        statusText.textContent = 'IA Lista (TF.js WebGL)';
+        statusText.classList.remove('text-amber-300');
+        statusText.classList.add('text-moss-400');
+        
+        showToast('Modelos de Visión Artificial listos.', 'success');
+      } catch (err) {
+        console.error('Error cargando TensorFlow.js:', err);
+        statusDot.classList.remove('bg-amber-400');
+        statusDot.classList.add('bg-red-500');
+        statusText.textContent = 'Error cargando modelos IA';
+        statusText.classList.add('text-red-400');
+        showToast('Error al descargar modelos de TensorFlow.js. Revisa tu conexión.', 'error');
+      }
+    }
+
+    // =========================================================================
+    // 3. GESTIÓN DE GOOGLE DRIVE API v3 Y BASE DE DATOS DE REFERENCIA
+    // =========================================================================
+    function switchRefSource(source) {
+      const driveBtn = document.getElementById('tab-drive-btn');
+      const localBtn = document.getElementById('tab-local-btn');
+      const drivePanel = document.getElementById('panel-drive');
+      const localPanel = document.getElementById('panel-local');
+
+      if (source === 'drive') {
+        driveBtn.className = 'py-1.5 px-2 rounded-lg text-xs font-medium bg-forest-800 text-moss-400 shadow transition cursor-pointer flex items-center justify-center gap-1.5';
+        localBtn.className = 'py-1.5 px-2 rounded-lg text-xs font-medium text-slate-400 hover:text-white transition cursor-pointer flex items-center justify-center gap-1.5';
+        drivePanel.classList.remove('hidden');
+        localPanel.classList.add('hidden');
+      } else {
+        localBtn.className = 'py-1.5 px-2 rounded-lg text-xs font-medium bg-forest-800 text-moss-400 shadow transition cursor-pointer flex items-center justify-center gap-1.5';
+        driveBtn.className = 'py-1.5 px-2 rounded-lg text-xs font-medium text-slate-400 hover:text-white transition cursor-pointer flex items-center justify-center gap-1.5';
+        localPanel.classList.remove('hidden');
+        drivePanel.classList.add('hidden');
+      }
+    }
+
+    function saveDriveConfig() {
+      const clientId = document.getElementById('gdrive-client-id').value.trim();
+      const folderInput = document.getElementById('gdrive-folder-id').value.trim();
+      localStorage.setItem('guinawatch_client_id', clientId);
+      localStorage.setItem('guinawatch_folder_id', folderInput);
+      showToast('Configuración de Google Drive guardada en este navegador.', 'success');
+    }
+
+    function loadSavedDriveConfig() {
+      const savedClient = localStorage.getItem('guinawatch_client_id');
+      const savedFolder = localStorage.getItem('guinawatch_folder_id');
+      if (savedClient) document.getElementById('gdrive-client-id').value = savedClient;
+      if (savedFolder) document.getElementById('gdrive-folder-id').value = savedFolder;
+    }
+
+    // Extrae el Folder ID limpio ya sea que peguen la URL completa o solo el ID
+    function extractDriveFolderId(input) {
+      if (!input) return '';
+      const match = input.match(/folders\/([a-zA-Z0-9_-]+)/);
+      if (match && match[1]) return match[1];
+      const idParam = input.match(/[?&]id=([a-zA-Z0-9_-]+)/);
+      if (idParam && idParam[1]) return idParam[1];
+      return input.trim();
+    }
+
+    async function connectAndSyncGoogleDrive() {
+      if (!state.modelsLoaded) {
+        showToast('Espera un momento a que terminen de cargar los modelos IA.', 'warning');
+        return;
+      }
+
+      const clientId = document.getElementById('gdrive-client-id').value.trim();
+      const rawFolder = document.getElementById('gdrive-folder-id').value.trim();
+      const folderId = extractDriveFolderId(rawFolder);
+
+      if (!clientId || !folderId) {
+        showToast('Ingresa el Client ID y el ID/URL de la carpeta de Google Drive.', 'warning');
+        return;
+      }
+
+      saveDriveConfig();
+
+      if (typeof google === 'undefined' || !google.accounts || !google.accounts.oauth2) {
+        showToast('La librería de Google Identity Services aún no carga. Intenta en 2 segundos.', 'error');
+        return;
+      }
+
+      try {
+        state.tokenClient = google.accounts.oauth2.initTokenClient({
+          client_id: clientId,
+          scope: 'https://www.googleapis.com/auth/drive.readonly',
+          callback: async (tokenResponse) => {
+            if (tokenResponse && tokenResponse.access_token) {
+              state.accessToken = tokenResponse.access_token;
+              await fetchImagesFromDriveFolder(folderId);
+            } else {
+              showToast('No se obtuvo autorización de Google Drive.', 'error');
+            }
+          },
+        });
+
+        state.tokenClient.requestAccessToken({ prompt: state.accessToken ? '' : 'consent' });
+      } catch (err) {
+        console.error('Error OAuth Google Drive:', err);
+        showToast('Error iniciando OAuth2. Verifica que tu dominio esté autorizado en Google Cloud.', 'error');
+      }
+    }
+
+    async function fetchImagesFromDriveFolder(folderId) {
+      const btn = document.getElementById('btn-connect-drive');
+      btn.disabled = true;
+      btn.classList.add('opacity-60');
+
+      try {
+        showToast('Listando fotos de güiña en Google Drive...', 'info');
+        const query = encodeURIComponent(`'${folderId}' in parents and mimeType contains 'image/' and trashed = false`);
+        const url = `https://www.googleapis.com/drive/v3/files?q=${query}&fields=files(id,name,mimeType)&pageSize=100`;
+
+        const res = await fetch(url, {
+          headers: { Authorization: `Bearer ${state.accessToken}` }
+        });
+
+        if (!res.ok) {
+          const errData = await res.json().catch(() => ({}));
+          throw new Error(errData.error?.message || `Error HTTP ${res.status}`);
+        }
+
+        const data = await res.json();
+        const files = data.files || [];
+
+        if (files.length === 0) {
+          showToast('La carpeta de Drive está vacía o no contiene imágenes.', 'warning');
+          return;
+        }
+
+        // Limpiar DB anterior e indexar nuevas imágenes desde Drive
+        clearReferenceDatabase(false);
+        showIndexingProgress(true, 0, files.length);
+
+        let indexedCount = 0;
+        for (let i = 0; i < files.length; i++) {
+          const file = files[i];
+          try {
+            const imgRes = await fetch(`https://www.googleapis.com/drive/v3/files/${file.id}?alt=media`, {
+              headers: { Authorization: `Bearer ${state.accessToken}` }
+            });
+            const blob = await imgRes.blob();
+            const dataUrl = await blobToDataURL(blob);
+            await addReferenceImageToDB(file.id, file.name, dataUrl);
+            indexedCount++;
+          } catch (fileErr) {
+            console.warn(`No se pudo procesar ${file.name}:`, fileErr);
+          }
+          showIndexingProgress(true, i + 1, files.length);
+        }
+
+        updateReferenceUI();
+        showToast(`¡Sincronizadas ${indexedCount} fotos de güiña desde Google Drive!`, 'success');
+      } catch (err) {
+        console.error('Error leyendo carpeta Drive:', err);
+        showToast(`Error Drive: ${err.message}`, 'error');
+      } finally {
+        btn.disabled = false;
+        btn.classList.remove('opacity-60');
+        setTimeout(() => showIndexingProgress(false), 1200);
+      }
+    }
+
+    // Carga desde carpeta o archivos locales
+    async function handleLocalRefFiles(fileList) {
+      if (!state.modelsLoaded) {
+        showToast('Espera a que los modelos IA terminen de cargar.', 'warning');
+        return;
+      }
+      const imageFiles = Array.from(fileList).filter(f => f.type.startsWith('image/'));
+      if (imageFiles.length === 0) {
+        showToast('No se encontraron imágenes válidas en la selección.', 'warning');
+        return;
+      }
+
+      showIndexingProgress(true, 0, imageFiles.length);
+      let added = 0;
+
+      for (let i = 0; i < imageFiles.length; i++) {
+        const file = imageFiles[i];
+        try {
+          const dataUrl = await blobToDataURL(file);
+          await addReferenceImageToDB('local_' + Date.now() + '_' + i, file.name, dataUrl);
+          added++;
+        } catch (e) {
+          console.warn('Error indexando archivo local:', file.name, e);
+        }
+        showIndexingProgress(true, i + 1, imageFiles.length);
+      }
+
+      updateReferenceUI();
+      showToast(`${added} fotos de güiña indexadas en memoria.`, 'success');
+      setTimeout(() => showIndexingProgress(false), 1000);
+    }
+
+    // Genera un set de demostración sintético (siluetas felinas moteadas) para probar al instante sin Drive
+    async function loadSyntheticDemoDatabase() {
+      if (!state.modelsLoaded) {
+        showToast('Espera a que los modelos IA carguen primero.', 'warning');
+        return;
+      }
+
+      clearReferenceDatabase(false);
+      const demoSpecs = [
+        { name: 'guina_bosque_diurna_01.jpg', bg: '#2d3b28', coat: '#8c6239', spots: true, ir: false },
+        { name: 'guina_sendero_ir_02.jpg', bg: '#1a1a1a', coat: '#7a7a7a', spots: true, ir: true },
+        { name: 'guina_melanica_nocturna_03.jpg', bg: '#121714', coat: '#2b2927', spots: false, ir: true }
+      ];
+
+      showIndexingProgress(true, 0, demoSpecs.length);
+      for (let i = 0; i < demoSpecs.length; i++) {
+        const spec = demoSpecs[i];
+        const dataUrl = generateSampleFelidCanvas(spec);
+        await addReferenceImageToDB('demo_' + i, spec.name, dataUrl);
+        showIndexingProgress(true, i + 1, demoSpecs.length);
+      }
+
+      updateReferenceUI();
+      showToast('Set Demo de referencia cargado. ¡Ahora prueba analizar una imagen!', 'success');
+      setTimeout(() => showIndexingProgress(false), 800);
+    }
+
+    // Dibuja un felino estilizado en canvas para pruebas inmediatas offline
+    function generateSampleFelidCanvas({ bg, coat, spots, ir }) {
+      const c = document.createElement('canvas');
+      c.width = 256;
+      c.height = 256;
+      const ctx = c.getContext('2d');
+
+      ctx.fillStyle = bg;
+      ctx.fillRect(0, 0, 256, 256);
+
+      // Vegetación de fondo
+      ctx.fillStyle = ir ? '#2e2e2e' : '#1e3522';
+      for (let i = 0; i < 12; i++) {
+        ctx.beginPath();
+        ctx.arc((i * 47) % 256, (i * 83) % 256, 28, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      // Cuerpo y cabeza tipo pequeño félido (Leopardus guigna)
+      ctx.fillStyle = coat;
+      ctx.beginPath();
+      ctx.ellipse(135, 150, 58, 32, -0.1, 0, Math.PI * 2); // torso
+      ctx.fill();
+
+      // Cola gruesa anillada característica de la güiña
+      ctx.lineWidth = 14;
+      ctx.strokeStyle = coat;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(188, 145);
+      ctx.quadraticCurveTo(225, 130, 232, 168);
+      ctx.stroke();
+
+      // Cabeza redondeada y orejas pequeñas
+      ctx.beginPath();
+      ctx.arc(82, 122, 26, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Orejas redondeadas
+      ctx.beginPath();
+      ctx.arc(68, 99, 8, 0, Math.PI * 2);
+      ctx.arc(95, 99, 8, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Manchas oscuras (rosetas / puntos)
+      if (spots) {
+        ctx.fillStyle = ir ? '#1f1f1f' : '#2b1d12';
+        for (let x = 95; x <= 175; x += 16) {
+          for (let y = 132; y <= 166; y += 14) {
+            ctx.beginPath();
+            ctx.arc(x + (y % 5), y, 3.5, 0, Math.PI * 2);
+            ctx.fill();
+          }
+        }
+      }
+
+      // Ojos brillantes reflejo cámara trampa
+      ctx.fillStyle = ir ? '#eaffb0' : '#facc15';
+      ctx.beginPath();
+      ctx.arc(73, 120, 3, 0, Math.PI * 2);
+      ctx.arc(89, 120, 3, 0, Math.PI * 2);
+      ctx.fill();
+
+      return c.toDataURL('image/jpeg', 0.9);
+    }
+
+    // Extrae el embedding L2-normalizado usando MobileNet y lo guarda en memoria
+    async function addReferenceImageToDB(id, name, dataUrl) {
+      const img = await loadImageElement(dataUrl);
+      
+      // Si COCO-SSD detecta al animal en la foto de referencia, recortamos para mayor precisión
+      let targetCanvas = document.createElement('canvas');
+      const predictions = await state.cocoModel.detect(img, 3, 0.35);
+      const animalPred = predictions.find(p => MAMMAL_CLASSES.has(p.class));
+
+      if (animalPred) {
+        cropElementToCanvas(img, animalPred.bbox, targetCanvas);
+      } else {
+        targetCanvas.width = img.naturalWidth || img.width;
+        targetCanvas.height = img.naturalHeight || img.height;
+        targetCanvas.getContext('2d').drawImage(img, 0, 0);
+      }
+
+      const embedding = extractNormalizedEmbedding(targetCanvas);
+      state.referenceDB.push({ id, name, dataUrl, embedding });
+    }
+
+    function extractNormalizedEmbedding(imageSource) {
+      return tf.tidy(() => {
+        // infer(img, true) devuelve el vector de características internas antes de la capa softmax
+        const activation = state.mobilenetModel.infer(imageSource, true);
+        const flat = activation.flatten();
+        const norm = tf.norm(flat);
+        return flat.div(norm); // Vector unitario para similitud del coseno directa
+      });
+    }
+
+    function clearReferenceDatabase(notify = true) {
+      state.referenceDB.forEach(item => {
+        if (item.embedding) item.embedding.dispose();
+      });
+      state.referenceDB = [];
+      updateReferenceUI();
+      if (notify) showToast('Base de datos de referencia vaciada.', 'info');
+    }
+
+    function updateReferenceUI() {
+      const count = state.referenceDB.length;
+      document.getElementById('db-count-text').textContent = `${count} ref${count === 1 ? '' : 's'} güiña`;
+      const grid = document.getElementById('ref-thumbnails-grid');
+      const clearBtn = document.getElementById('btn-clear-refs');
+
+      if (count === 0) {
+        clearBtn.classList.add('hidden');
+        grid.innerHTML = `
+          <div class="col-span-4 py-4 text-center text-xs text-slate-500 bg-forest-950/50 rounded-xl border border-forest-800/80">
+            Aún no hay imágenes de güiña cargadas.
+          </div>`;
+        return;
+      }
+
+      clearBtn.classList.remove('hidden');
+      grid.innerHTML = state.referenceDB.map(item => `
+        <div class="relative group aspect-square rounded-lg overflow-hidden border border-forest-700 bg-forest-950" title="${item.name}">
+          <img src="${item.dataUrl}" alt="${item.name}" class="w-full h-full object-cover">
+          <div class="absolute inset-x-0 bottom-0 bg-black/75 text-[9px] font-mono text-slate-200 px-1 truncate">
+            ${item.name}
+          </div>
+        </div>
+      `).join('');
+    }
+
+    function showIndexingProgress(visible, current = 0, total = 0) {
+      const box = document.getElementById('indexing-progress-box');
+      if (!visible) {
+        box.classList.add('hidden');
+        return;
+      }
+      box.classList.remove('hidden');
+      document.getElementById('indexing-counter').textContent = `${current}/${total}`;
+      const pct = total > 0 ? Math.round((current / total) * 100) : 0;
+      document.getElementById('indexing-bar').style.width = `${pct}%`;
+    }
+
+    // =========================================================================
+    // 4. ENTRADA DE CÁMARA TRAMPA (ARCHIVOS / VIDEO / WEBCAM EN VIVO)
+    // =========================================================================
+    function switchCaptureMode(mode) {
+      state.captureMode = mode;
+      const fileBtn = document.getElementById('mode-file-btn');
+      const camBtn = document.getElementById('mode-webcam-btn');
+      const fileControls = document.getElementById('file-controls');
+      const camControls = document.getElementById('webcam-controls');
+
+      clearOverlayCanvas();
+
+      if (mode === 'file') {
+        stopWebcam();
+        fileBtn.className = 'px-3 py-1.5 rounded-lg text-xs font-medium bg-forest-800 text-white shadow transition cursor-pointer flex items-center gap-1.5';
+        camBtn.className = 'px-3 py-1.5 rounded-lg text-xs font-medium text-slate-400 hover:text-white transition cursor-pointer flex items-center gap-1.5';
+        fileControls.classList.remove('hidden');
+        camControls.classList.add('hidden');
+      } else {
+        camBtn.className = 'px-3 py-1.5 rounded-lg text-xs font-medium bg-forest-800 text-white shadow transition cursor-pointer flex items-center gap-1.5';
+        fileBtn.className = 'px-3 py-1.5 rounded-lg text-xs font-medium text-slate-400 hover:text-white transition cursor-pointer flex items-center gap-1.5';
+        camControls.classList.remove('hidden');
+        fileControls.classList.add('hidden');
+        
+        document.getElementById('trap-image').classList.add('hidden');
+        document.getElementById('trap-video').classList.add('hidden');
+      }
+    }
+
+    function handleDropMedia(event) {
+      event.preventDefault();
+      event.currentTarget.classList.remove('border-moss-500');
+      if (event.dataTransfer.files && event.dataTransfer.files[0]) {
+        switchCaptureMode('file');
+        handleTrapMediaUpload(event.dataTransfer.files[0]);
+      }
+    }
+
+    async function handleTrapMediaUpload(file) {
+      if (!file) return;
+      const placeholder = document.getElementById('viewport-placeholder');
+      const imgEl = document.getElementById('trap-image');
+      const vidEl = document.getElementById('trap-video');
+      const reanalyzeBtn = document.getElementById('btn-reanalyze');
+
+      placeholder.classList.add('hidden');
+      clearOverlayCanvas();
+
+      const objectUrl = URL.createObjectURL(file);
+
+      if (file.type.startsWith('image/')) {
+        vidEl.pause();
+        vidEl.classList.add('hidden');
+        imgEl.src = objectUrl;
+        imgEl.classList.remove('hidden');
+        reanalyzeBtn.classList.remove('hidden');
+
+        imgEl.onload = () => analyzeCurrentMedia();
+      } else if (file.type.startsWith('video/')) {
+        imgEl.classList.add('hidden');
+        vidEl.src = objectUrl;
+        vidEl.classList.remove('hidden');
+        reanalyzeBtn.classList.remove('hidden');
+
+        vidEl.onloadeddata = () => {
+          vidEl.play();
+          analyzeCurrentMedia();
+        };
+        // Analizar periódicamente mientras corre el video de cámara trampa
+        vidEl.ontimeupdate = () => {
+          if (!state.isAnalyzing && Math.floor(vidEl.currentTime * 10) % 15 === 0) {
+            analyzeCurrentMedia(false);
+          }
+        };
+      }
+    }
+
+    // Carga imagen de prueba en el visor para validar flujo
+    async function loadSampleTrapTest(type) {
+      const dataUrl = generateSampleFelidCanvas({
+        bg: '#1c261e',
+        coat: '#825b34',
+        spots: true,
+        ir: false
+      });
+      const placeholder = document.getElementById('viewport-placeholder');
+      const imgEl = document.getElementById('trap-image');
+      placeholder.classList.add('hidden');
+      document.getElementById('trap-video').classList.add('hidden');
+      imgEl.src = dataUrl;
+      imgEl.classList.remove('hidden');
+      document.getElementById('btn-reanalyze').classList.remove('hidden');
+      imgEl.onload = () => analyzeCurrentMedia();
+    }
+
+    async function toggleWebcam() {
+      if (state.webcamStream) {
+        stopWebcam();
+        return;
+      }
+
+      const btn = document.getElementById('btn-toggle-webcam');
+      const webcamEl = document.getElementById('trap-webcam');
+      const placeholder = document.getElementById('viewport-placeholder');
+      const recDot = document.getElementById('rec-indicator');
+      const viewport = document.getElementById('trap-viewport');
+
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({
+          video: { facingMode: 'environment', width: { ideal: 1280 }, height: { ideal: 720 } },
+          audio: false
+        });
+
+        state.webcamStream = stream;
+        webcamEl.srcObject = stream;
+        placeholder.classList.add('hidden');
+        webcamEl.classList.remove('hidden');
+
+        btn.innerHTML = `<i data-lucide="square" class="w-3.5 h-3.5"></i> Detener Cámara`;
+        btn.classList.replace('bg-moss-600', 'bg-red-600');
+        btn.classList.replace('hover:bg-moss-500', 'hover:bg-red-500');
+        btn.classList.replace('text-forest-950', 'text-white');
+        recDot.classList.replace('bg-slate-500', 'bg-red-500');
+        recDot.classList.add('animate-ping');
+        viewport.classList.add('recording-pulse');
+        lucide.createIcons();
+
+        const intervalMs = parseInt(document.getElementById('scan-interval').value, 10) || 3000;
+        state.webcamIntervalId = setInterval(() => {
+          analyzeCurrentMedia(true);
+        }, intervalMs);
+
+        showToast('Cámara trampa en vivo activada.', 'success');
+      } catch (err) {
+        console.error('Error webcam:', err);
+        showToast('No se pudo acceder a la cámara web. Verifica permisos del navegador.', 'error');
+      }
+    }
+
+    function stopWebcam() {
+      if (state.webcamIntervalId) {
+        clearInterval(state.webcamIntervalId);
+        state.webcamIntervalId = null;
+      }
+      if (state.webcamStream) {
+        state.webcamStream.getTracks().forEach(t => t.stop());
+        state.webcamStream = null;
+      }
+
+      const btn = document.getElementById('btn-toggle-webcam');
+      const webcamEl = document.getElementById('trap-webcam');
+      const recDot = document.getElementById('rec-indicator');
+      const viewport = document.getElementById('trap-viewport');
+
+      webcamEl.classList.add('hidden');
+      if (btn) {
+        btn.innerHTML = `<i data-lucide="play" class="w-3.5 h-3.5"></i> Activar Cámara`;
+        btn.className = 'bg-moss-600 hover:bg-moss-500 text-forest-950 font-semibold px-3 py-1.5 rounded-lg text-xs transition flex items-center gap-1.5 cursor-pointer';
+      }
+      recDot.className = 'w-2 h-2 rounded-full bg-slate-500';
+      viewport.classList.remove('recording-pulse');
+      lucide.createIcons();
+    }
+
+    function toggleNightVision(enabled) {
+      const targets = ['trap-image', 'trap-video', 'trap-webcam'];
+      targets.forEach(id => {
+        const el = document.getElementById(id);
+        if (enabled) el.classList.add('ir-filter');
+        else el.classList.remove('ir-filter');
+      });
+    }
+
+    // =========================================================================
+    // 5. MOTOR DE INFERENCIA: DETECCIÓN DE MAMÍFERO + SIMILITUD CON GÜIÑA
+    // =========================================================================
+    async function analyzeCurrentMedia(allowAutoLog = true) {
+      if (!state.modelsLoaded || state.isAnalyzing) return;
+
+      // Determinar elemento activo
+      let sourceEl = null;
+      if (state.captureMode === 'webcam' && state.webcamStream) {
+        sourceEl = document.getElementById('trap-webcam');
+      } else if (!document.getElementById('trap-image').classList.contains('hidden')) {
+        sourceEl = document.getElementById('trap-image');
+      } else if (!document.getElementById('trap-video').classList.contains('hidden')) {
+        sourceEl = document.getElementById('trap-video');
+      }
+
+      if (!sourceEl) return;
+
+      state.isAnalyzing = true;
+      const t0 = performance.now();
+
+      try {
+        const minDetectorConf = parseInt(document.getElementById('detector-confidence').value, 10) / 100;
+        const guinaThreshold = parseInt(document.getElementById('similarity-threshold').value, 10) / 100;
+
+        // Paso 1: Detectar objetos/fauna con COCO-SSD
+        const predictions = await state.cocoModel.detect(sourceEl, 5, minDetectorConf);
+        const mammals = predictions.filter(p => MAMMAL_CLASSES.has(p.class));
+
+        const elapsed = Math.round(performance.now() - t0);
+        document.getElementById('hud-engine-fps').textContent = `INFERENCIA: ${elapsed}ms`;
+
+        // Caso A: No hay mamíferos detectados en el cuadro
+        if (mammals.length === 0) {
+          clearOverlayCanvas();
+          renderVerdict({
+            status: 'none',
+            title: 'Sin fauna mamífera detectada',
+            subtitle: 'El encuadre de la cámara trampa no muestra mamíferos sobre el umbral de sensibilidad.',
+            cocoLabel: predictions.length > 0 ? `Detectado: ${predictions[0].class}` : 'Fondo despejado'
+          });
+          return;
+        }
+
+        // Tomamos el mamífero principal (mayor confianza o tamaño)
+        const primaryAnimal = mammals[0];
+        
+        // Recortamos la región del mamífero para comparar su morfología limpia
+        const cropCanvas = document.createElement('canvas');
+        cropElementToCanvas(sourceEl, primaryAnimal.bbox, cropCanvas);
+        const snapshotDataUrl = captureFullFrameDataUrl(sourceEl);
+
+        // Si aún no se han cargado fotos de referencia de güiña
+        if (state.referenceDB.length === 0) {
+          drawBoundingBoxOnOverlay(sourceEl, primaryAnimal.bbox, 'MAMÍFERO (Sin refs)', '#f59e0b');
+          renderVerdict({
+            status: 'other',
+            title: 'Mamífero Detectado (Base de Güiña vacía)',
+            subtitle: 'Carga fotos de referencia de güiña en el panel izquierdo para verificar si es Leopardus guigna.',
+            cocoLabel: `Clase base: ${translateCocoClass(primaryAnimal.class)} (${Math.round(primaryAnimal.score * 100)}%)`
+          });
+          return;
+        }
+
+        // Paso 2: Extraer embedding de MobileNet del recorte y comparar por Similitud del Coseno
+        const queryEmbedding = extractNormalizedEmbedding(cropCanvas);
+        let bestScore = -1;
+        let bestRef = null;
+
+        for (const ref of state.referenceDB) {
+          // Producto punto entre vectores normalizados = Similitud del Coseno [-1, 1]
+          const simTensor = tf.dot(queryEmbedding, ref.embedding);
+          const rawCosine = (await simTensor.data())[0];
+          simTensor.dispose();
+
+          // Reescalamos ligeramente el rango útil de MobileNet [0.25..0.95] a porcentaje intuitivo
+          const normalizedScore = Math.max(0, Math.min(1, rawCosine));
+          if (normalizedScore > bestScore) {
+            bestScore = normalizedScore;
+            bestRef = ref;
+          }
+        }
+        queryEmbedding.dispose();
+
+        const similarityPct = Math.round(bestScore * 100);
+        const isGuina = bestScore >= guinaThreshold;
+
+        if (isGuina) {
+          drawBoundingBoxOnOverlay(sourceEl, primaryAnimal.bbox, `GÜIÑA • ${similarityPct}%`, '#10b981');
+          renderVerdict({
+            status: 'guina',
+            title: 'GÜIÑA DETECTADA (Leopardus guigna)',
+            subtitle: `Coincidencia morfológica del ${similarityPct}% con tu base de referencia de Drive.`,
+            cocoLabel: `Detección fauna: ${Math.round(primaryAnimal.score * 100)}%`,
+            bestRef,
+            similarityPct
+          });
+
+          if (allowAutoLog && document.getElementById('toggle-autolog').checked) {
+            addDetectionLog('Güiña (L. guigna)', similarityPct, bestRef?.name || '-', snapshotDataUrl, true);
+          }
+        } else {
+          drawBoundingBoxOnOverlay(sourceEl, primaryAnimal.bbox, `OTRO MAMÍFERO • ${similarityPct}%`, '#f59e0b');
+          renderVerdict({
+            status: 'other',
+            title: 'Otro Mamífero Detectado',
+            subtitle: `Similitud con güiña (${similarityPct}%) bajo el umbral (${Math.round(guinaThreshold * 100)}%). Posible zorro, pudú, liebre o gato doméstico.`,
+            cocoLabel: `Forma base: ${translateCocoClass(primaryAnimal.class)} (${Math.round(primaryAnimal.score * 100)}%)`,
+            bestRef,
+            similarityPct
+          });
+
+          if (allowAutoLog && document.getElementById('toggle-autolog').checked) {
+            addDetectionLog('Otro Mamífero', similarityPct, bestRef?.name || '-', snapshotDataUrl, false);
+          }
+        }
+
+      } catch (err) {
+        console.error('Error durante análisis:', err);
+      } finally {
+        state.isAnalyzing = false;
+      }
+    }
+
+    // =========================================================================
+    // 6. DIBUJO DE BOUNDING BOXES Y ACTUALIZACIÓN DE VEREDICTO
+    // =========================================================================
+    function drawBoundingBoxOnOverlay(mediaEl, bbox, label, color) {
+      const canvas = document.getElementById('overlay-canvas');
+      const rect = mediaEl.getBoundingClientRect();
+      const parentRect = canvas.parentElement.getBoundingClientRect();
+
+      canvas.width = parentRect.width;
+      canvas.height = parentRect.height;
+      const ctx = canvas.getContext('2d');
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+      const naturalW = mediaEl.videoWidth || mediaEl.naturalWidth || rect.width;
+      const naturalH = mediaEl.videoHeight || mediaEl.naturalHeight || rect.height;
+
+      const scaleX = rect.width / naturalW;
+      const scaleY = rect.height / naturalH;
+      const offsetX = rect.left - parentRect.left;
+      const offsetY = rect.top - parentRect.top;
+
+      const [bx, by, bw, bh] = bbox;
+      const x = offsetX + bx * scaleX;
+      const y = offsetY + by * scaleY;
+      const w = bw * scaleX;
+      const h = bh * scaleY;
+
+      // Marco con esquinas estilo mira de cámara trampa
+      ctx.strokeStyle = color;
+      ctx.lineWidth = 2.5;
+      ctx.strokeRect(x, y, w, h);
+
+      // Etiqueta superior
+      ctx.font = 'bold 12px "JetBrains Mono", monospace';
+      const textWidth = ctx.measureText(label).width;
+      const tagY = Math.max(22, y - 6);
+
+      ctx.fillStyle = color;
+      ctx.fillRect(x, tagY - 18, textWidth + 14, 22);
+
+      ctx.fillStyle = '#070d0a';
+      ctx.fillText(label, x + 7, tagY - 3);
+    }
+
+    function clearOverlayCanvas() {
+      const canvas = document.getElementById('overlay-canvas');
+      const ctx = canvas.getContext('2d');
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+    }
+
+    function renderVerdict({ status, title, subtitle, cocoLabel, bestRef, similarityPct }) {
+      const card = document.getElementById('verdict-card');
+      const iconBox = document.getElementById('verdict-icon-box');
+      const badge = document.getElementById('verdict-badge');
+      const titleEl = document.getElementById('verdict-title');
+      const subEl = document.getElementById('verdict-subtitle');
+      const cocoEl = document.getElementById('verdict-coco-label');
+      const matchBox = document.getElementById('closest-match-box');
+
+      titleEl.textContent = title;
+      subEl.textContent = subtitle;
+      cocoEl.textContent = cocoLabel || '';
+
+      if (status === 'guina') {
+        card.className = 'mt-4 rounded-xl border-2 border-moss-500 bg-moss-950/30 p-4 transition-all duration-300 shadow-lg shadow-moss-500/10';
+        iconBox.className = 'w-12 h-12 rounded-xl bg-moss-500 text-forest-950 flex items-center justify-center shrink-0';
+        iconBox.innerHTML = `<i data-lucide="check-circle-2" class="w-7 h-7"></i>`;
+        badge.className = 'text-[11px] font-mono uppercase tracking-wider px-2 py-0.5 rounded bg-moss-500 text-forest-950 font-bold';
+        badge.textContent = 'OBJETIVO CONFIRMADO';
+      } else if (status === 'other') {
+        card.className = 'mt-4 rounded-xl border-2 border-amber-500/70 bg-amber-950/20 p-4 transition-all duration-300';
+        iconBox.className = 'w-12 h-12 rounded-xl bg-amber-500/20 border border-amber-500/40 text-amber-400 flex items-center justify-center shrink-0';
+        iconBox.innerHTML = `<i data-lucide="paw-print" class="w-6 h-6"></i>`;
+        badge.className = 'text-[11px] font-mono uppercase tracking-wider px-2 py-0.5 rounded bg-amber-500/20 text-amber-300 border border-amber-500/40 font-semibold';
+        badge.textContent = 'FAUNA NO OBJETIVO';
+      } else {
+        card.className = 'mt-4 rounded-xl border border-forest-700 bg-forest-950 p-4 transition-all duration-300';
+        iconBox.className = 'w-12 h-12 rounded-xl bg-forest-900 border border-forest-700 text-slate-400 flex items-center justify-center shrink-0';
+        iconBox.innerHTML = `<i data-lucide="radar" class="w-6 h-6"></i>`;
+        badge.className = 'text-[11px] font-mono uppercase tracking-wider px-2 py-0.5 rounded bg-forest-800 text-slate-300';
+        badge.textContent = 'MONITOREO ACTIVO';
+      }
+
+      if (bestRef && typeof similarityPct === 'number') {
+        matchBox.classList.remove('hidden');
+        document.getElementById('closest-match-img').src = bestRef.dataUrl;
+        document.getElementById('closest-match-name').textContent = bestRef.name;
+        const scoreEl = document.getElementById('closest-match-score');
+        scoreEl.textContent = `${similarityPct}% similitud`;
+        scoreEl.className = status === 'guina' ? 'font-mono font-bold text-moss-400 text-sm' : 'font-mono font-bold text-amber-400 text-sm';
+      } else {
+        matchBox.classList.add('hidden');
+      }
+
+      lucide.createIcons();
+    }
+
+    // =========================================================================
+    // 7. BITÁCORA DE AVISTAMIENTOS Y EXPORTACIÓN CSV
+    // =========================================================================
+    function addDetectionLog(species, similarity, refName, thumbnailUrl, isGuina) {
+      const now = new Date();
+      const timestamp = now.toLocaleDateString('es-CL') + ' ' + now.toLocaleTimeString('es-CL');
+
+      // Evitar duplicados idénticos en menos de 2 segundos
+      if (state.logs.length > 0 && state.logs[0].timestamp === timestamp && state.logs[0].species === species) {
+        return;
+      }
+
+      const entry = {
+        id: Date.now(),
+        timestamp,
+        species,
+        similarity,
+        refName,
+        thumbnailUrl,
+        isGuina
+      };
+
+      state.logs.unshift(entry);
+      if (state.logs.length > 50) state.logs.pop();
+      renderLogsTable();
+    }
+
+    function renderLogsTable() {
+      const tbody = document.getElementById('logs-table-body');
+      if (state.logs.length === 0) {
+        tbody.innerHTML = `
+          <tr id="empty-logs-row">
+            <td colspan="5" class="py-8 text-center text-slate-500">
+              No hay eventos registrados todavía. Los avistamientos aparecerán aquí.
+            </td>
+          </tr>`;
+        return;
+      }
+
+      tbody.innerHTML = state.logs.map(log => `
+        <tr class="hover:bg-forest-800/40 transition">
+          <td class="py-2 px-3">
+            <img src="${log.thumbnailUrl}" alt="Captura" class="w-12 h-9 object-cover rounded border border-forest-700">
+          </td>
+          <td class="py-2 px-3 font-mono text-[11px] text-slate-300 whitespace-nowrap">${log.timestamp}</td>
+          <td class="py-2 px-3">
+            <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold ${
+              log.isGuina 
+                ? 'bg-moss-500/20 text-moss-400 border border-moss-500/30' 
+                : 'bg-amber-500/15 text-amber-300 border border-amber-500/30'
+            }">
+              ${log.species}
+            </span>
+          </td>
+          <td class="py-2 px-3 font-mono font-bold ${log.isGuina ? 'text-moss-400' : 'text-amber-300'}">${log.similarity}%</td>
+          <td class="py-2 px-3 font-mono text-[11px] text-slate-400 truncate max-w-[140px]">${log.refName}</td>
+        </tr>
+      `).join('');
+    }
+
+    function clearDetectionLogs() {
+      state.logs = [];
+      renderLogsTable();
+      showToast('Bitácora limpiada.', 'info');
+    }
+
+    function exportLogsToCSV() {
+      if (state.logs.length === 0) {
+        showToast('No hay registros en la bitácora para exportar.', 'warning');
+        return;
+      }
+
+      const headers = ['Fecha_Hora', 'Clasificacion', 'Similitud_Guina_Pct', 'Referencia_Mas_Cercana'];
+      const rows = state.logs.map(l => [
+        `"${l.timestamp}"`,
+        `"${l.species}"`,
+        l.similarity,
+        `"${l.refName}"`
+      ].join(','));
+
+      const csvContent = 'data:text/csv;charset=utf-8,' + [headers.join(','), ...rows].join('\n');
+      const encodedUri = encodeURI(csvContent);
+      const link = document.createElement('a');
+      link.setAttribute('href', encodedUri);
+      link.setAttribute('download', `bitacora_guina_${new Date().toISOString().slice(0, 10)}.csv`);
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+
+      showToast('Archivo CSV descargado correctamente.', 'success');
+    }
+
+    // =========================================================================
+    // 8. UTILIDADES DE IMAGEN, UI Y NOTIFICACIONES
+    // =========================================================================
+    function updateThresholdUI(val) {
+      document.getElementById('threshold-display').textContent = val + '%';
+    }
+
+    function toggleGuideModal(show) {
+      const modal = document.getElementById('guide-modal');
+      if (show) modal.classList.remove('hidden');
+      else modal.classList.add('hidden');
+    }
+
+    function translateCocoClass(cls) {
+      const dict = {
+        cat: 'Félido / Gato',
+        dog: 'Cánido / Zorro',
+        bear: 'Mamífero robusto',
+        sheep: 'Ungulado / Pudú',
+        cow: 'Mamífero grande',
+        horse: 'Cérvido / Equino'
+      };
+      return dict[cls] || cls;
+    }
+
+    function cropElementToCanvas(sourceEl, bbox, targetCanvas) {
+      const [x, y, width, height] = bbox;
+      const sx = Math.max(0, x);
+      const sy = Math.max(0, y);
+      const sw = Math.max(10, width);
+      const sh = Math.max(10, height);
+
+      targetCanvas.width = 224;
+      targetCanvas.height = 224;
+      const ctx = targetCanvas.getContext('2d');
+      ctx.drawImage(sourceEl, sx, sy, sw, sh, 0, 0, 224, 224);
+    }
+
+    function captureFullFrameDataUrl(sourceEl) {
+      const c = document.createElement('canvas');
+      c.width = 240;
+      c.height = 160;
+      c.getContext('2d').drawImage(sourceEl, 0, 0, c.width, c.height);
+      return c.toDataURL('image/jpeg', 0.75);
+    }
+
+    function blobToDataURL(blob) {
+      return new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(reader.result);
+        reader.onerror = reject;
+        reader.readAsDataURL(blob);
+      });
+    }
+
+    function loadImageElement(src) {
+      return new Promise((resolve, reject) => {
+        const img = new Image();
+        img.crossOrigin = 'anonymous';
+        img.onload = () => resolve(img);
+        img.onerror = reject;
+        img.src = src;
+      });
+    }
+
+    function showToast(message, type = 'info') {
+      const container = document.getElementById('toast-container');
+      const toast = document.createElement('div');
+      
+      const colors = {
+        success: 'bg-forest-900 border-moss-500 text-moss-300',
+        warning: 'bg-forest-900 border-amber-500 text-amber-300',
+        error: 'bg-forest-900 border-red-500 text-red-300',
+        info: 'bg-forest-900 border-forest-600 text-slate-200'
+      };
+
+      toast.className = `pointer-events-auto border-l-4 ${colors[type] || colors.info} px-4 py-3 rounded-xl shadow-2xl text-xs font-medium flex items-center justify-between gap-3 transition-all duration-300`;
+      toast.innerHTML = `<span>${message}</span>`;
+      
+      container.appendChild(toast);
+      setTimeout(() => {
+        toast.style.opacity = '0';
+        setTimeout(() => toast.remove(), 300);
+      }, 4200);
+    }
+  </script>
+</body>
+</html>
